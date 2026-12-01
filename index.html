@@ -430,11 +430,14 @@ window.PFC_HOSPEDADO = true;
       if (/already registered|already been registered|user already exists/i.test(m)) return 'Este e-mail já tem senha. Use Entrar ou Esqueci minha senha.';
       if (/password should be at least|weak password|password is known/i.test(m)) return 'Senha fraca. Use pelo menos 8 caracteres, misturando letras e números.';
       if (/rate limit|too many|security purposes/i.test(m)) return 'Muitas tentativas seguidas. Espere alguns minutos e tente de novo.';
+      if (/current password required/i.test(m)) return 'Para trocar a senha, é preciso informar a senha atual.';
+      if (/current password|invalid.*password|incorrect.*password/i.test(m) && !/at least/i.test(m)) return 'A senha atual não confere.';
+      if (/same.*password|different from the old/i.test(m)) return 'A senha nova precisa ser diferente da atual.';
       if (/fetch|network/i.test(m)) return 'Sem conexão com a internet.';
       if (/not authorized|sending|smtp|confirmation email|recovery email/i.test(m)) return 'O sistema ainda não consegue enviar e-mails para este endereço. Peça ao administrador uma senha provisória.';
       return 'Não foi possível concluir: ' + m; };
     const validaSenha = (a, b) => a.length < 8 ? 'A senha precisa ter pelo menos 8 caracteres.' : a !== b ? 'As duas senhas não são iguais.' : '';
-    let modo = 'entrar', entrou = false, trocou = false, recuperando = /type=recovery/.test(location.hash + location.search);
+    let modo = 'entrar', entrou = false, trocou = false, senhaLogin = '', recuperando = /type=recovery/.test(location.hash + location.search);
 
     function telaEntrar(aviso){ modo = 'entrar'; tela(`<label>E-mail<input id="lgEmail" type="email" autocomplete="username"></label><label>Senha<input id="lgSenha" type="password" autocomplete="current-password"></label>
       <button class="btn pri" type="submit" id="lgBtn">Entrar</button><div class="links"><button class="btn link" type="button" data-lg="primeiro">Primeiro acesso</button><button class="btn link" type="button" data-lg="esqueci">Esqueci minha senha</button></div>`); if (aviso) msg(aviso[0], aviso[1]); }
@@ -443,7 +446,7 @@ window.PFC_HOSPEDADO = true;
       <button class="btn pri" type="submit" id="lgBtn">Criar minha senha</button><div class="links"><button class="btn link" type="button" data-lg="entrar">Voltar para Entrar</button></div>`); }
     function telaEsqueci(){ modo = 'esqueci'; tela(`<h2>Esqueci minha senha</h2><p class="small muted" style="margin:0">Enviaremos um link para o seu e-mail. Ele abre o sistema numa tela para criar a senha nova.</p>
       <label>E-mail<input id="lgEmail" type="email" autocomplete="username"></label><button class="btn pri" type="submit" id="lgBtn">Enviar link</button><div class="links"><button class="btn link" type="button" data-lg="entrar">Voltar para Entrar</button></div>`); }
-    function telaTrocar(nome){ modo = 'trocar'; tela(`<h2>Olá, ${nome.replace(/[<>&"]/g, '')}!</h2><p class="small muted" style="margin:0">Você entrou com uma senha provisória. Crie agora a sua senha pessoal: só você vai saber qual é.</p><label>Senha nova (mínimo 8 caracteres)<input id="lgSenha" type="password" autocomplete="new-password"></label><label>Repita a senha<input id="lgSenha2" type="password" autocomplete="new-password"></label><button class="btn pri" type="submit" id="lgBtn">Salvar e entrar</button>`); }
+    function telaTrocar(nome){ modo = 'trocar'; tela(`<h2>Olá, ${nome.replace(/[<>&"]/g, '')}!</h2><p class="small muted" style="margin:0">Você entrou com uma senha provisória. Crie agora a sua senha pessoal: só você vai saber qual é.</p>${senhaLogin ? '' : '<label>Senha provisória que você recebeu<input id="lgAtual" type="password" autocomplete="current-password"></label>'}<label>Senha nova (mínimo 8 caracteres)<input id="lgSenha" type="password" autocomplete="new-password"></label><label>Repita a senha<input id="lgSenha2" type="password" autocomplete="new-password"></label><button class="btn pri" type="submit" id="lgBtn">Salvar e entrar</button>`); }
     function telaNovaSenha(){ modo = 'nova'; tela(`<h2>Criar senha nova</h2><label>Senha nova (mínimo 8 caracteres)<input id="lgSenha" type="password" autocomplete="new-password"></label><label>Repita a senha<input id="lgSenha2" type="password" autocomplete="new-password"></label><button class="btn pri" type="submit" id="lgBtn">Salvar senha</button>`); }
 
     box.addEventListener('click', ev => { const b = ev.target.closest('[data-lg]'); if (!b) return; ({entrar: () => telaEntrar(), primeiro: telaPrimeiro, esqueci: telaEsqueci})[b.dataset.lg](); });
@@ -452,7 +455,7 @@ window.PFC_HOSPEDADO = true;
       try {
         if (modo === 'entrar'){
           if (!v('lgEmail') || !document.getElementById('lgSenha').value) return msg('Informe e-mail e senha.', 'e');
-          msg('Entrando…'); const {error} = await sb.auth.signInWithPassword({email: v('lgEmail'), password: document.getElementById('lgSenha').value});
+          msg('Entrando…'); senhaLogin = document.getElementById('lgSenha').value; const {error} = await sb.auth.signInWithPassword({email: v('lgEmail'), password: senhaLogin});
           if (error) msg(traduz(error), 'e');
         } else if (modo === 'primeiro'){
           const email = v('lgEmail').toLowerCase(), s1 = document.getElementById('lgSenha').value, s2 = document.getElementById('lgSenha2').value;
@@ -472,7 +475,10 @@ window.PFC_HOSPEDADO = true;
           telaEntrar([`Se ${email} tiver acesso ao sistema, chegará um link em alguns minutos (confira também o spam).`, 'ok']);
         } else if (modo === 'nova' || modo === 'trocar'){
           const s1 = document.getElementById('lgSenha').value, s2 = document.getElementById('lgSenha2').value, erroS = validaSenha(s1, s2); if (erroS) return msg(erroS, 'e');
-          const {error} = await sb.auth.updateUser({password: s1, data: {trocar_senha: false}}); if (error) return msg(traduz(error), 'e');
+          const atual = modo === 'trocar' ? (senhaLogin || (document.getElementById('lgAtual') || {}).value || '') : '';
+          if (modo === 'trocar' && !atual) return msg('Informe a senha provisória que você recebeu.', 'e');
+          if (modo === 'trocar' && atual === s1) return msg('A senha nova precisa ser diferente da provisória.', 'e');
+          const {error} = await sb.auth.updateUser(atual ? {password: s1, currentPassword: atual, data: {trocar_senha: false}} : {password: s1, data: {trocar_senha: false}}); if (error) return msg(traduz(error), 'e');
           if (modo === 'trocar'){ trocou = true; const {data} = await sb.auth.getSession(); return iniciar(data.session); }
           recuperando = false; const {data} = await sb.auth.getSession(); if (data.session) iniciar(data.session); else telaEntrar(['Senha alterada. Entre com a senha nova.', 'ok']);
         }
@@ -498,9 +504,10 @@ window.PFC_HOSPEDADO = true;
       const q = painelUsuario(data.nome || email, `${email} · ${PERFIS[data.perfil] || data.perfil}`, '<button type="button" id="qSenha">Alterar minha senha</button>');
       q.querySelector('#qSair').onclick = () => sb.auth.signOut().then(() => location.reload());
       q.querySelector('#qSenha').onclick = () => modal({titulo: 'Alterar minha senha', ok: 'Salvar senha',
-        corpo: `<div class="form"><label class="c12">Senha nova (mínimo 8 caracteres)<input type="password" id="nsA" autocomplete="new-password"></label><label class="c12">Repita a senha<input type="password" id="nsB" autocomplete="new-password"></label></div>`,
+        corpo: `<div class="form"><label class="c12">Senha atual<input type="password" id="nsAt" autocomplete="current-password"></label><label class="c12">Senha nova (mínimo 8 caracteres)<input type="password" id="nsA" autocomplete="new-password"></label><label class="c12">Repita a senha<input type="password" id="nsB" autocomplete="new-password"></label></div>`,
         onOk: async b => { const e1 = validaSenha(b.querySelector('#nsA').value, b.querySelector('#nsB').value); if (e1){ toast(e1, true); return false; }
-          const {error} = await sb.auth.updateUser({password: b.querySelector('#nsA').value, data: {trocar_senha: false}}); if (error){ toast(traduz(error), true); return false; } toast('Senha alterada.'); }});
+          if (!b.querySelector('#nsAt').value){ toast('Informe a senha atual.', true); return false; }
+          const {error} = await sb.auth.updateUser({password: b.querySelector('#nsA').value, currentPassword: b.querySelector('#nsAt').value, data: {trocar_senha: false}}); if (error){ toast(traduz(error), true); return false; } toast('Senha alterada.'); }});
       resolverLogin();
     }
 
