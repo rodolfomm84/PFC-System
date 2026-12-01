@@ -1,31 +1,36 @@
 # Sistema PFC
 
-Sistema de gestão do clube: sócios e dependentes, mensalidades, inadimplentes, lista de bloqueio da catraca e importação e exportação em Excel.
+Sistema de gestão do clube: sócios, mensalidades, catraca, financeiro, contratos, eventos, funcionários, caixa e bancos, DRE, diretoria e conselhos.
+
+Endereço: https://rodolfomm84.github.io/PFC-System/
 
 ## Arquivos
 
 | Arquivo | O que é |
 | --- | --- |
-| `index.html` | O sistema inteiro (telas, regras e logo) |
-| `config.js` | Escolhe onde os dados ficam: `"teste"` (no navegador) ou `"supabase"` (próxima etapa) |
+| `index.html` | O sistema inteiro (telas, regras e escudo) |
+| `config.js` | Conexão com o banco de dados (Supabase) |
 | `.nojekyll` | Faz o GitHub Pages publicar os arquivos como estão |
 
-## Publicar no GitHub Pages
+## Acesso
 
-1. Envie os três arquivos para a raiz do repositório, na branch `main`.
-2. No repositório, abra **Settings > Pages**.
-3. Em **Build and deployment**, escolha **Source: Deploy from a branch**, **Branch: main** e a pasta **/ (root)**. Clique em **Save**.
-4. Depois de 1 a 2 minutos, o endereço aparece no topo da mesma página: `https://SEU-USUARIO.github.io/NOME-DO-REPOSITORIO/`.
+- Cada pessoa entra com o próprio e-mail e senha.
+- O administrador libera os e-mails em **Usuários e acessos**. A pessoa cria a senha em **Primeiro acesso**, na tela de entrada.
+- Quem esquecer a senha usa **Esqueci minha senha**.
 
-Se o repositório for privado, o GitHub Pages só funciona em plano pago. Nesse caso, deixe o repositório público: no modo de teste, nenhum dado fica no repositório.
+## Perfis
 
-## Modo de teste
+| Perfil | O que pode fazer |
+| --- | --- |
+| Administrador | Tudo, inclusive cadastrar usuários |
+| Secretaria | Todas as telas, menos Usuários |
+| Financeiro | Todas as telas, menos Usuários |
+| Consulta | Só vê e imprime relatórios (ex.: conselho fiscal) |
 
-- Para entrar, use qualquer e-mail e a senha `teste`.
-- Os dados ficam guardados só no navegador de quem está usando. Outro computador começa vazio.
-- O botão **Apagar dados de teste**, na barra lateral, limpa tudo.
-- Não importe a lista completa de sócios reais neste modo. Use uma cópia com poucas linhas.
+## Atualizar o sistema
 
-## Próxima etapa: Supabase
+Troque o `index.html` no repositório. Os dados ficam no Supabase e não são afetados.
 
-Com os testes aprovados, o `config.js` passa a apontar para um projeto Supabase, com banco de dados real, login de verdade e permissão por usuário. As telas continuam as mesmas.
+## Treinar sem mexer nos dados reais
+
+Em uma cópia do sistema, troque `window.PFC_BACKEND = "supabase"` por `"teste"` no `config.js`. Assim os dados ficam só no navegador.

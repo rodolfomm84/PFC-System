@@ -214,6 +214,7 @@ dialog::backdrop{background:rgba(20,20,20,.45)}
       <a href="#relatorios" data-v="relatorios">Relatórios e DRE</a>
       <a href="#diretoria" data-v="diretoria">Diretoria e conselhos</a>
       <span class="ngrp">Sistema</span>
+      <a href="#usuarios" data-v="usuarios" hidden>Usuários e acessos</a>
       <a href="#importar" data-v="importar">Importar Excel</a>
       <a href="#config" data-v="config">Configurações</a>
     </nav>
@@ -227,49 +228,50 @@ dialog::backdrop{background:rgba(20,20,20,.45)}
 <dialog id="dlg"><form method="dialog" id="dlgForm"><div class="dlg-h" id="dlgT"></div><div class="dlg-b" id="dlgB"></div><div class="dlg-f"><button type="button" class="btn" id="dlgX">Cancelar</button><button type="submit" class="btn pri" id="dlgOk">Confirmar</button></div></form></dialog>
 <div id="toast" aria-live="polite"></div>
 <script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.104.1/dist/umd/supabase.js"></script>
 <style>
-#login{position:fixed;inset:0;background:var(--ink);display:grid;place-items:center;z-index:100;padding:16px}
-#login[hidden]{display:none}
-#login form{background:var(--card);border-radius:10px;padding:28px;width:100%;max-width:360px;display:grid;gap:14px}
+#login{position:fixed;inset:0;background:var(--ink);display:grid;place-items:center;z-index:100;padding:16px;overflow:auto}
+#login form{background:var(--card);border-radius:10px;padding:28px;width:100%;max-width:380px;display:grid;gap:14px}
 #login img{width:72px;height:72px;justify-self:center}
 #login h1{text-align:center;font-size:28px}
+#login h2{text-align:center;font-size:17px;margin:0}
 #login .msg{font-size:13px;min-height:1em;margin:0}
 #login .msg.e{color:var(--bad)}
+#login .msg.ok{color:var(--ok)}
 #login .dica{background:var(--warn-bg);color:#5d3900;border-radius:6px;padding:8px 10px;font-size:13px;margin:0}
+#login .links{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .quem{font-size:12px;color:#bdb6b5;padding:8px 6px 0;border-top:1px solid #333;display:grid;gap:6px;word-break:break-all}
 .quem button{background:none;border:1px solid #555;color:#e9e5e4;border-radius:6px;padding:4px 10px;cursor:pointer;justify-self:start}
 .faixa-teste{background:#F2C14E;color:#141414;font-size:13px;font-weight:600;padding:6px 12px;border-radius:6px;margin-bottom:12px}
 </style>
 <script>
 /* Adaptador para rodar fora do claude.ai.
-   PFC_BACKEND = "teste": dados guardados só neste navegador (para testar as telas).
-   Próximo passo: "supabase". */
+   PFC_BACKEND = "teste"    : dados guardados só neste navegador.
+   PFC_BACKEND = "supabase" : banco real, login por e-mail e senha, perfis de acesso. */
 window.PFC_HOSPEDADO = true;
 (function(){
   const BACKEND = window.PFC_BACKEND || 'teste';
   const pronto = fn => document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', fn) : fn();
+  const copia = d => d === undefined ? undefined : JSON.parse(JSON.stringify(d));
+  const PERFIS = {admin: 'Administrador', secretaria: 'Secretaria', financeiro: 'Financeiro', consulta: 'Consulta'};
+  window.PFC_PERFIS = PERFIS;
 
-  /* ---------- motor de teste: banco no navegador (localStorage) ---------- */
-  function bancoLocal(){
-    const CHAVE = 'pfc-teste-db';
+  /* ---------- banco em memória com a mesma interface usada pelo sistema ---------- */
+  function criarBanco(gravacao){
     let store = new Map();
-    const carregar = () => { try { store = new Map(Object.entries(JSON.parse(localStorage.getItem(CHAVE) || '{}'))); } catch(e){ store = new Map(); } };
-    const gravar = () => { try { localStorage.setItem(CHAVE, JSON.stringify(Object.fromEntries(store))); } catch(e){ throw {code: 'quota_exceeded', message: 'Espaço do navegador cheio'}; } };
-    carregar();
     const ouvintes = new Set();
     const avisar = () => setTimeout(() => ouvintes.forEach(f => { try { f(); } catch(e){ console.error(e); } }), 0);
-    window.addEventListener('storage', ev => { if (ev.key === CHAVE){ carregar(); avisar(); } });
-    const copia = d => d === undefined ? undefined : JSON.parse(JSON.stringify(d));
     const snapDoc = (id, d) => ({id, exists: d !== undefined, data: () => copia(d), metadata: {fromCache: false, hasPendingWrites: false}});
     let seq = 0; const novoId = () => Date.now().toString(36) + (++seq).toString(36) + Math.random().toString(36).slice(2, 7);
+    const separa = p => { const i = p.lastIndexOf('/'); return [p.slice(0, i), p.slice(i + 1)]; };
     function consulta(col, filtros, ordem, lim){ const q = {
       where: (f, op, v) => consulta(col, [...filtros, [f, op, v]], ordem, lim),
       orderBy: (f, dir) => consulta(col, filtros, [f, dir || 'asc'], lim),
       limit: n => consulta(col, filtros, ordem, n),
       _rodar(){
         let docs = [];
-        for (const [p, d] of store){ const i = p.lastIndexOf('/'); if (p.slice(0, i) !== col) continue;
-          if (filtros.every(([f, op, v]) => op === '==' ? d[f] === v : op === '!=' ? d[f] !== v : op === '<' ? d[f] < v : op === '<=' ? d[f] <= v : op === '>' ? d[f] > v : op === '>=' ? d[f] >= v : op === 'in' ? v.includes(d[f]) : true)) docs.push(snapDoc(p.slice(i + 1), d)); }
+        for (const [p, d] of store){ const [c, id] = separa(p); if (c !== col) continue;
+          if (filtros.every(([f, op, v]) => op === '==' ? d[f] === v : op === '!=' ? d[f] !== v : op === '<' ? d[f] < v : op === '<=' ? d[f] <= v : op === '>' ? d[f] > v : op === '>=' ? d[f] >= v : op === 'in' ? v.includes(d[f]) : true)) docs.push(snapDoc(id, d)); }
         if (ordem){ const [f, dir] = ordem; docs.sort((a, b) => { const x = a.data()[f], y = b.data()[f]; return (x > y ? 1 : x < y ? -1 : 0) * (dir === 'desc' ? -1 : 1); }); }
         if (lim) docs = docs.slice(0, lim);
         return {docs, size: docs.length, empty: !docs.length, docChanges: () => [], metadata: {fromCache: false, hasPendingWrites: false}};
@@ -277,74 +279,237 @@ window.PFC_HOSPEDADO = true;
       async get(){ return q._rodar(); },
       onSnapshot(next){ const f = () => next(q._rodar()); ouvintes.add(f); setTimeout(f, 0); return () => ouvintes.delete(f); }
     }; return q; }
-    function ref(path){ return { id: path.slice(path.lastIndexOf('/') + 1), path,
-      async get(){ return snapDoc(this.id, store.get(path)); },
-      async set(d){ store.set(path, copia(d)); gravar(); avisar(); },
-      async update(d){ if (!store.has(path)) throw {code: 'invalid_argument', message: 'documento não existe'}; store.set(path, {...store.get(path), ...copia(d)}); gravar(); avisar(); },
-      async delete(){ store.delete(path); gravar(); avisar(); },
-      onSnapshot(next){ const f = () => next(snapDoc(this.id, store.get(path))); ouvintes.add(f); setTimeout(f, 0); return () => ouvintes.delete(f); },
+    async function gravar(path, novo, acao){ // grava na memória já (tela responde na hora); desfaz se o servidor recusar
+      const antes = store.get(path);
+      if (novo === undefined) store.delete(path); else store.set(path, novo);
+      avisar();
+      try { await acao(); } catch(e){ if (antes === undefined) store.delete(path); else store.set(path, antes); avisar(); throw e; }
+    }
+    function ref(path){ const [col, id] = separa(path); return { id, path,
+      async get(){ return snapDoc(id, store.get(path)); },
+      set(d){ const v = copia(d); return gravar(path, v, () => gravacao.set(col, id, v)); },
+      update(d){ if (!store.has(path)) return Promise.reject({code: 'invalid_argument', message: 'registro não existe'}); const p = copia(d); return gravar(path, {...store.get(path), ...p}, () => gravacao.update(col, id, p)); },
+      delete(){ return gravar(path, undefined, () => gravacao.remove(col, id)); },
+      onSnapshot(next){ const f = () => next(snapDoc(id, store.get(path))); ouvintes.add(f); setTimeout(f, 0); return () => ouvintes.delete(f); },
       collection: sub => colecao(path + '/' + sub)
     }; }
     function colecao(c){ const q = consulta(c, [], null, 0); q.path = c; q.doc = id => ref(c + '/' + (id || novoId())); q.add = async d => { const r = q.doc(); await r.set(d); return r; }; return q; }
-    return { doc: ref, collection: colecao, apagarTudo(){ store = new Map(); gravar(); avisar(); }, total: () => store.size };
+    return {
+      doc: ref, collection: colecao,
+      _store: () => store, _trocar(m){ store = m; avisar(); }, _aplicar(path, d){ if (d === undefined) store.delete(path); else store.set(path, d); avisar(); },
+      total: () => store.size
+    };
   }
 
-  let resolverLogin; const logado = new Promise(r => resolverLogin = r);
-  const db = BACKEND === 'teste' ? bancoLocal() : null;
-  const SESSAO = 'pfc-teste-sessao';
+  /* ---------- motor TESTE: navegador ---------- */
+  function bancoLocal(){
+    const CHAVE = 'pfc-teste-db';
+    const ler = () => { try { return new Map(Object.entries(JSON.parse(localStorage.getItem(CHAVE) || '{}'))); } catch(e){ return new Map(); } };
+    let db;
+    const salvar = async () => { try { localStorage.setItem(CHAVE, JSON.stringify(Object.fromEntries(db._store()))); } catch(e){ throw {code: 'quota_exceeded', message: 'Espaço do navegador cheio'}; } };
+    db = criarBanco({set: salvar, update: salvar, remove: salvar});
+    db._trocar(ler());
+    window.addEventListener('storage', ev => { if (ev.key === CHAVE) db._trocar(ler()); });
+    db.apagarTudo = () => { db._trocar(new Map()); salvar(); };
+    return db;
+  }
 
+  /* ---------- motor SUPABASE ---------- */
+  const TAB = 'pfc_documentos';
+  function erroSb(e){
+    const msg = (e && (e.message || e.msg)) || '';
+    if (e && (e.code === '42501' || /row-level security|permission denied/i.test(msg))) return {code: 'permission-denied', message: msg};
+    if (/fetch|network|timeout|Failed to fetch|NetworkError/i.test(msg)) return {code: 'unavailable', message: msg};
+    return {code: 'erro', message: msg};
+  }
+  function bancoSupabase(sb){
+    const db = criarBanco({
+      async set(c, id, dados){ const {error} = await sb.from(TAB).upsert({colecao: c, id, dados}); if (error) throw erroSb(error); },
+      async update(c, id, patch){ const {data, error} = await sb.rpc('pfc_doc_merge', {p_colecao: c, p_id: id, p_patch: patch}); if (error) throw erroSb(error); if (data === false) throw {code: 'invalid_argument', message: 'registro não existe'}; },
+      async remove(c, id){ const {error} = await sb.from(TAB).delete().eq('colecao', c).eq('id', id); if (error) throw erroSb(error); }
+    });
+    db.carregar = async () => {
+      const m = new Map(); let de = 0;
+      for (;;){
+        const {data, error} = await sb.from(TAB).select('colecao,id,dados').order('colecao').order('id').range(de, de + 999);
+        if (error) throw erroSb(error);
+        for (const r of data) m.set(r.colecao + '/' + r.id, r.dados);
+        if (data.length < 1000) break; de += 1000;
+      }
+      db._trocar(m);
+    };
+    let primeira = true, escondidoEm = 0;
+    db.aoVivo = () => {
+      sb.channel('pfc-documentos').on('postgres_changes', {event: '*', schema: 'public', table: TAB}, p => {
+        if (p.eventType === 'DELETE'){ if (p.old && p.old.colecao) db._aplicar(p.old.colecao + '/' + p.old.id, undefined); }
+        else if (p.new && p.new.colecao) db._aplicar(p.new.colecao + '/' + p.new.id, p.new.dados);
+      }).subscribe(st => {
+        if (st === 'SUBSCRIBED'){ if (!primeira) db.carregar().catch(() => {}); primeira = false; }
+      });
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) escondidoEm = Date.now();
+        else if (escondidoEm && Date.now() - escondidoEm > 120000) db.carregar().catch(() => {});
+      });
+    };
+    return db;
+  }
+
+  /* ---------- capacidades usadas pelo sistema ---------- */
+  let resolverLogin; const logado = new Promise(r => resolverLogin = r);
+  let db = null, sb = null;
   const downloads = { async save({filename, data}){
     const blob = data instanceof Blob ? data : new Blob([data]);
     const url = URL.createObjectURL(blob), a = document.createElement('a');
     a.href = url; a.download = filename; document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 5000); return {status: 'saved'};
   }};
-  const user = { async can(){ return true; }, isOwner(){ return false; }, canEdit(){ return true; } };
+  const user = { async can(){ return window.PFC_PERFIL !== 'consulta'; }, isOwner(){ return false; }, canEdit(){ return window.PFC_PERFIL === 'admin'; } };
   window.claude = { async use(nome){
     if (nome === 'downloads') return downloads;
     if (nome === 'user') return user;
-    if (nome === 'db'){ if (!db) return null; await logado; return db; }
+    if (nome === 'db'){ await logado; return db; }
     return null;
   }};
 
+  /* ---------- tela de login ---------- */
+  const SITE = location.origin + location.pathname;
+  function aplicarPerfil(){
+    const p = window.PFC_PERFIL;
+    document.querySelectorAll('#nav a[data-v="usuarios"]').forEach(a => a.hidden = p !== 'admin');
+    if (p === 'consulta') document.querySelectorAll('#nav a[data-v="importar"], #nav a[data-v="config"]').forEach(a => a.hidden = true);
+  }
+  function painelUsuario(nome, email, extra){
+    const q = document.createElement('div'); q.className = 'quem';
+    q.innerHTML = `<span>Conectado como<br><b style="color:#fff"></b><br><span class="qe"></span></span>${extra || ''}<button type="button" id="qSair">Sair</button>`;
+    q.querySelector('b').textContent = nome; q.querySelector('.qe').textContent = email;
+    document.querySelector('aside').append(q); return q;
+  }
+
   pronto(() => {
     const logo = document.querySelector('.brand img')?.src || '';
-    const box = document.createElement('div'); box.id = 'login';
-    box.innerHTML = `<form id="lgForm" novalidate>
-      <img src="${logo}" alt="Escudo PFC"><h1>Sistema PFC</h1>
-      ${db ? `<p class="dica"><b>Modo de teste.</b> Entre com qualquer e-mail e a senha <b>teste</b>. Os dados ficam guardados só neste navegador.</p>
-      <label>E-mail<input id="lgEmail" type="email" autocomplete="username" required></label>
-      <label>Senha<input id="lgSenha" type="password" autocomplete="current-password" required></label>
-      <button class="btn pri" type="submit" id="lgBtn">Entrar</button>` : ''}
-      <p class="msg e" id="lgMsg">${db ? '' : 'Motor de dados "' + BACKEND + '" ainda não disponível nesta versão. Em config.js, use PFC_BACKEND = "teste".'}</p></form>`;
-    document.body.append(box);
-    if (!db) return;
-    const entrar = email => {
-      box.hidden = true;
-      const fx = document.createElement('div'); fx.className = 'faixa-teste'; fx.textContent = 'MODO DE TESTE: os dados ficam só neste navegador. Não use a lista completa de sócios reais aqui.';
-      document.querySelector('main').prepend(fx);
-      const q = document.createElement('div'); q.className = 'quem';
-      q.innerHTML = `<span>Conectado como<br><b style="color:#fff"></b></span><button type="button" id="qSair">Sair</button><button type="button" id="qZerar">Apagar dados de teste</button>`;
-      q.querySelector('b').textContent = email;
-      q.querySelector('#qSair').onclick = () => { try { sessionStorage.removeItem(SESSAO); } catch(e){} location.reload(); };
-      q.querySelector('#qZerar').onclick = () => modal({titulo: 'Apagar dados de teste', perigo: true, ok: 'Apagar tudo',
-        corpo: `<p style="margin:0">Apagar todos os ${db.total()} registros de teste guardados neste navegador? Não dá para desfazer.</p>`,
-        onOk: async () => { db.apagarTudo(); toast('Dados de teste apagados.'); }});
-      document.querySelector('aside').append(q);
-      resolverLogin();
-    };
-    let sessao = null; try { sessao = sessionStorage.getItem(SESSAO); } catch(e){}
-    if (sessao) return entrar(sessao);
-    setTimeout(() => document.getElementById('lgEmail')?.focus(), 50);
-    document.getElementById('lgForm').addEventListener('submit', ev => {
-      ev.preventDefault();
-      const email = document.getElementById('lgEmail').value.trim(), senha = document.getElementById('lgSenha').value;
-      const m = document.getElementById('lgMsg');
-      if (!/^\S+@\S+\.\S+$/.test(email)){ m.textContent = 'Digite um e-mail válido.'; return; }
-      if (senha !== 'teste'){ m.textContent = 'Senha incorreta. No modo de teste a senha é: teste'; return; }
-      try { sessionStorage.setItem(SESSAO, email); } catch(e){}
-      entrar(email);
+    const box = document.createElement('div'); box.id = 'login'; document.body.append(box);
+    const tela = (html) => { box.hidden = false; box.innerHTML = `<form id="lgForm" novalidate><img src="${logo}" alt="Escudo PFC"><h1>Sistema PFC</h1>${html}<p class="msg" id="lgMsg"></p></form>`; const f = box.querySelector('input'); f && setTimeout(() => f.focus(), 50); };
+    const msg = (t, tipo) => { const m = document.getElementById('lgMsg'); if (m){ m.textContent = t; m.className = 'msg' + (tipo ? ' ' + tipo : ''); } };
+    const v = id => (document.getElementById(id)?.value || '').trim();
+
+    /* ===== modo TESTE ===== */
+    if (BACKEND === 'teste'){
+      db = bancoLocal(); window.PFC_PERFIL = 'admin';
+      const SESSAO = 'pfc-teste-sessao';
+      const entrar = email => {
+        box.hidden = true;
+        const fx = document.createElement('div'); fx.className = 'faixa-teste'; fx.textContent = 'MODO DE TESTE: os dados ficam só neste navegador. Não use a lista completa de sócios reais aqui.';
+        document.querySelector('main').prepend(fx);
+        const q = painelUsuario(email, 'modo de teste', '<button type="button" id="qZerar">Apagar dados de teste</button>');
+        q.querySelector('#qSair').onclick = () => { try { sessionStorage.removeItem(SESSAO); } catch(e){} location.reload(); };
+        q.querySelector('#qZerar').onclick = () => modal({titulo: 'Apagar dados de teste', perigo: true, ok: 'Apagar tudo',
+          corpo: `<p style="margin:0">Apagar todos os ${db.total()} registros de teste guardados neste navegador? Não dá para desfazer.</p>`,
+          onOk: async () => { db.apagarTudo(); toast('Dados de teste apagados.'); }});
+        resolverLogin();
+      };
+      let sessao = null; try { sessao = sessionStorage.getItem(SESSAO); } catch(e){}
+      if (sessao) return entrar(sessao);
+      tela(`<p class="dica"><b>Modo de teste.</b> Entre com qualquer e-mail e a senha <b>teste</b>. Os dados ficam guardados só neste navegador.</p>
+        <label>E-mail<input id="lgEmail" type="email" autocomplete="username"></label><label>Senha<input id="lgSenha" type="password" autocomplete="current-password"></label><button class="btn pri" type="submit" id="lgBtn">Entrar</button>`);
+      box.addEventListener('submit', ev => { ev.preventDefault();
+        if (!/^\S+@\S+\.\S+$/.test(v('lgEmail'))) return msg('Digite um e-mail válido.', 'e');
+        if (document.getElementById('lgSenha').value !== 'teste') return msg('Senha incorreta. No modo de teste a senha é: teste', 'e');
+        try { sessionStorage.setItem(SESSAO, v('lgEmail')); } catch(e){} entrar(v('lgEmail')); });
+      return;
+    }
+
+    /* ===== modo SUPABASE ===== */
+    if (BACKEND !== 'supabase' || !window.supabase || !window.PFC_SUPABASE_URL || !window.PFC_SUPABASE_KEY){
+      tela(`<p class="msg e">${!window.supabase && BACKEND === 'supabase' ? 'Não foi possível carregar a conexão com o banco. Verifique a internet e recarregue a página.' : 'Sistema não configurado: confira o arquivo config.js.'}</p>`); return;
+    }
+    sb = window.supabase.createClient(window.PFC_SUPABASE_URL, window.PFC_SUPABASE_KEY, {auth: {persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit'}});
+    window.PFC_SB = sb;
+    const traduz = e => { const m = (e && e.message) || '';
+      if (/invalid login credentials/i.test(m)) return 'E-mail ou senha incorretos.';
+      if (/email not confirmed/i.test(m)) return 'Seu e-mail ainda não foi confirmado. Abra o e-mail de confirmação que enviamos e clique no link.';
+      if (/already registered|already been registered|user already exists/i.test(m)) return 'Este e-mail já tem senha. Use Entrar ou Esqueci minha senha.';
+      if (/password should be at least|weak password|password is known/i.test(m)) return 'Senha fraca. Use pelo menos 8 caracteres, misturando letras e números.';
+      if (/rate limit|too many|security purposes/i.test(m)) return 'Muitas tentativas seguidas. Espere alguns minutos e tente de novo.';
+      if (/fetch|network/i.test(m)) return 'Sem conexão com a internet.';
+      if (/not authorized|sending|smtp|confirmation email|recovery email/i.test(m)) return 'O sistema ainda não consegue enviar e-mails para este endereço. Peça ao administrador uma senha provisória.';
+      return 'Não foi possível concluir: ' + m; };
+    const validaSenha = (a, b) => a.length < 8 ? 'A senha precisa ter pelo menos 8 caracteres.' : a !== b ? 'As duas senhas não são iguais.' : '';
+    let modo = 'entrar', entrou = false, trocou = false, recuperando = /type=recovery/.test(location.hash + location.search);
+
+    function telaEntrar(aviso){ modo = 'entrar'; tela(`<label>E-mail<input id="lgEmail" type="email" autocomplete="username"></label><label>Senha<input id="lgSenha" type="password" autocomplete="current-password"></label>
+      <button class="btn pri" type="submit" id="lgBtn">Entrar</button><div class="links"><button class="btn link" type="button" data-lg="primeiro">Primeiro acesso</button><button class="btn link" type="button" data-lg="esqueci">Esqueci minha senha</button></div>`); if (aviso) msg(aviso[0], aviso[1]); }
+    function telaPrimeiro(){ modo = 'primeiro'; tela(`<h2>Primeiro acesso</h2><p class="small muted" style="margin:0">Use o e-mail que o administrador liberou para você e crie a sua senha.</p>
+      <label>E-mail<input id="lgEmail" type="email" autocomplete="username"></label><label>Crie uma senha (mínimo 8 caracteres)<input id="lgSenha" type="password" autocomplete="new-password"></label><label>Repita a senha<input id="lgSenha2" type="password" autocomplete="new-password"></label>
+      <button class="btn pri" type="submit" id="lgBtn">Criar minha senha</button><div class="links"><button class="btn link" type="button" data-lg="entrar">Voltar para Entrar</button></div>`); }
+    function telaEsqueci(){ modo = 'esqueci'; tela(`<h2>Esqueci minha senha</h2><p class="small muted" style="margin:0">Enviaremos um link para o seu e-mail. Ele abre o sistema numa tela para criar a senha nova.</p>
+      <label>E-mail<input id="lgEmail" type="email" autocomplete="username"></label><button class="btn pri" type="submit" id="lgBtn">Enviar link</button><div class="links"><button class="btn link" type="button" data-lg="entrar">Voltar para Entrar</button></div>`); }
+    function telaTrocar(nome){ modo = 'trocar'; tela(`<h2>Olá, ${nome.replace(/[<>&"]/g, '')}!</h2><p class="small muted" style="margin:0">Você entrou com uma senha provisória. Crie agora a sua senha pessoal: só você vai saber qual é.</p><label>Senha nova (mínimo 8 caracteres)<input id="lgSenha" type="password" autocomplete="new-password"></label><label>Repita a senha<input id="lgSenha2" type="password" autocomplete="new-password"></label><button class="btn pri" type="submit" id="lgBtn">Salvar e entrar</button>`); }
+    function telaNovaSenha(){ modo = 'nova'; tela(`<h2>Criar senha nova</h2><label>Senha nova (mínimo 8 caracteres)<input id="lgSenha" type="password" autocomplete="new-password"></label><label>Repita a senha<input id="lgSenha2" type="password" autocomplete="new-password"></label><button class="btn pri" type="submit" id="lgBtn">Salvar senha</button>`); }
+
+    box.addEventListener('click', ev => { const b = ev.target.closest('[data-lg]'); if (!b) return; ({entrar: () => telaEntrar(), primeiro: telaPrimeiro, esqueci: telaEsqueci})[b.dataset.lg](); });
+    box.addEventListener('submit', async ev => {
+      ev.preventDefault(); const btn = document.getElementById('lgBtn'); if (btn) btn.disabled = true;
+      try {
+        if (modo === 'entrar'){
+          if (!v('lgEmail') || !document.getElementById('lgSenha').value) return msg('Informe e-mail e senha.', 'e');
+          msg('Entrando…'); const {error} = await sb.auth.signInWithPassword({email: v('lgEmail'), password: document.getElementById('lgSenha').value});
+          if (error) msg(traduz(error), 'e');
+        } else if (modo === 'primeiro'){
+          const email = v('lgEmail').toLowerCase(), s1 = document.getElementById('lgSenha').value, s2 = document.getElementById('lgSenha2').value;
+          if (!/^\S+@\S+\.\S+$/.test(email)) return msg('Digite um e-mail válido.', 'e');
+          const erroS = validaSenha(s1, s2); if (erroS) return msg(erroS, 'e');
+          msg('Verificando…'); const ok = await sb.rpc('pfc_email_autorizado', {p_email: email});
+          if (ok.error) return msg(traduz(ok.error), 'e');
+          if (!ok.data) return msg('Este e-mail não foi liberado. Peça ao administrador do sistema para cadastrá-lo em Usuários.', 'e');
+          const {data, error} = await sb.auth.signUp({email, password: s1, options: {emailRedirectTo: SITE}});
+          if (error) return msg(traduz(error), 'e');
+          if (data && data.user && Array.isArray(data.user.identities) && !data.user.identities.length) return msg('Este e-mail já tem senha. Use Entrar ou Esqueci minha senha.', 'e');
+          if (!data.session) telaEntrar([`Pronto! Enviamos um e-mail de confirmação para ${email}. Clique no link do e-mail e depois entre aqui com a sua senha.`, 'ok']);
+        } else if (modo === 'esqueci'){
+          const email = v('lgEmail'); if (!/^\S+@\S+\.\S+$/.test(email)) return msg('Digite um e-mail válido.', 'e');
+          const {error} = await sb.auth.resetPasswordForEmail(email, {redirectTo: SITE});
+          if (error) return msg(traduz(error), 'e');
+          telaEntrar([`Se ${email} tiver acesso ao sistema, chegará um link em alguns minutos (confira também o spam).`, 'ok']);
+        } else if (modo === 'nova' || modo === 'trocar'){
+          const s1 = document.getElementById('lgSenha').value, s2 = document.getElementById('lgSenha2').value, erroS = validaSenha(s1, s2); if (erroS) return msg(erroS, 'e');
+          const {error} = await sb.auth.updateUser({password: s1, data: {trocar_senha: false}}); if (error) return msg(traduz(error), 'e');
+          if (modo === 'trocar'){ trocou = true; const {data} = await sb.auth.getSession(); return iniciar(data.session); }
+          recuperando = false; const {data} = await sb.auth.getSession(); if (data.session) iniciar(data.session); else telaEntrar(['Senha alterada. Entre com a senha nova.', 'ok']);
+        }
+      } catch(e){ console.error(e); msg(traduz(e), 'e'); }
+      finally { const b = document.getElementById('lgBtn'); if (b) b.disabled = false; }
     });
+
+    async function iniciar(session){
+      if (entrou || recuperando) return;
+      const email = (session.user.email || '').toLowerCase();
+      const {data, error} = await sb.from('pfc_usuarios').select('nome,perfil,ativo').eq('email', email).maybeSingle();
+      if (error || !data || !data.ativo){
+        tela(`<p class="msg e">${error ? 'Não foi possível verificar o seu acesso: ' + error.message : `O e-mail ${email} ainda não está liberado no sistema, ou foi desativado. Peça ao administrador.`}</p><button class="btn" type="button" id="lgSair">Sair</button>`);
+        document.getElementById('lgSair').onclick = () => sb.auth.signOut().then(() => location.reload()); return;
+      }
+      if (!trocou && session.user.user_metadata && session.user.user_metadata.trocar_senha) return telaTrocar(data.nome || email);
+      entrou = true; window.PFC_PERFIL = data.perfil; window.PFC_USUARIO = {email, nome: data.nome || email, perfil: data.perfil};
+      tela('<p class="msg">Carregando os dados do clube…</p>');
+      db = bancoSupabase(sb);
+      try { await db.carregar(); } catch(e){ console.error(e); tela(`<p class="msg e">Não foi possível carregar os dados: ${e.message || ''}</p><button class="btn" type="button" onclick="location.reload()">Tentar de novo</button>`); entrou = false; return; }
+      db.aoVivo();
+      box.hidden = true; aplicarPerfil();
+      const q = painelUsuario(data.nome || email, `${email} · ${PERFIS[data.perfil] || data.perfil}`, '<button type="button" id="qSenha">Alterar minha senha</button>');
+      q.querySelector('#qSair').onclick = () => sb.auth.signOut().then(() => location.reload());
+      q.querySelector('#qSenha').onclick = () => modal({titulo: 'Alterar minha senha', ok: 'Salvar senha',
+        corpo: `<div class="form"><label class="c12">Senha nova (mínimo 8 caracteres)<input type="password" id="nsA" autocomplete="new-password"></label><label class="c12">Repita a senha<input type="password" id="nsB" autocomplete="new-password"></label></div>`,
+        onOk: async b => { const e1 = validaSenha(b.querySelector('#nsA').value, b.querySelector('#nsB').value); if (e1){ toast(e1, true); return false; }
+          const {error} = await sb.auth.updateUser({password: b.querySelector('#nsA').value, data: {trocar_senha: false}}); if (error){ toast(traduz(error), true); return false; } toast('Senha alterada.'); }});
+      resolverLogin();
+    }
+
+    sb.auth.onAuthStateChange((ev, session) => {
+      if (ev === 'PASSWORD_RECOVERY'){ recuperando = true; telaNovaSenha(); return; }
+      if (ev === 'SIGNED_OUT'){ if (entrou) location.reload(); return; }
+      if (session && !entrou && !recuperando) setTimeout(() => iniciar(session), 0);
+    });
+    sb.auth.getSession().then(({data}) => { if (recuperando){ if (data.session) telaNovaSenha(); else telaEntrar(['O link de troca de senha expirou. Peça um novo em Esqueci minha senha.', 'e']); return; } if (data.session) iniciar(data.session); else if (!entrou) telaEntrar(); });
   });
 })();
 </script>
@@ -484,7 +649,7 @@ async function iniciar(){
   timer = setTimeout(() => { if (!S.carregou.socios) banner('load', 'Os dados ainda não chegaram. Verifique a internet; a página continua tentando.', 'warn'); }, 10000);
   try { S.user = await window.claude.use('user'); } catch(e){}
   try { S.dl = await window.claude.use('downloads'); } catch(e){}
-  try { const pode = S.user && S.user.can ? await S.user.can('data.write') : null; if (pode === false) banner('ro', 'Você está em modo de consulta: pode ver os dados, mas não alterar. Peça acesso de Colaborador ao dono do sistema.', 'warn'); } catch(e){}
+  try { const pode = S.user && S.user.can ? await S.user.can('data.write') : null; if (pode === false) banner('ro', window.PFC_HOSPEDADO ? 'Seu perfil é Consulta: você vê e imprime tudo, mas não altera dados.' : 'Você está em modo de consulta: pode ver os dados, mas não alterar. Peça acesso de Colaborador ao dono do sistema.', 'warn'); } catch(e){}
   const fim = () => { if (S.carregou.socios && S.carregou.cat){ clearTimeout(timer); banner('load', null); } };
   db.collection('socios').onSnapshot(snap => { S.socios = new Map(snap.docs.map(d => [d.id, {id:d.id, ...d.data()}])); if (!snap.metadata.fromCache){ S.carregou.socios = true; fim(); } atualizar(); }, erroSub);
   db.collection('categorias').onSnapshot(snap => { S.categorias = new Map(snap.docs.map(d => [d.id, {id:d.id, ...d.data()}])); if (!snap.metadata.fromCache){ S.carregou.cat = true; fim(); } atualizar(); }, erroSub);
@@ -2070,6 +2235,86 @@ ACOES['imprimir'] = async () => {
   try { await S.dl.save({filename: `relatorio-${R.tipo}-${hoje()}.html`, data: html}); toast('Abra o arquivo baixado: ele abre a impressão, onde dá para salvar em PDF.'); } catch(e){ if (e && e.code !== 'declined') toast('Não foi possível baixar.', true); }
 };
 
+/* ===================== USUÁRIOS E ACESSOS ===================== */
+const PERFIS_DESC = {
+  admin: ['Administrador', 'Tudo, inclusive cadastrar usuários.'],
+  secretaria: ['Secretaria', 'Usa e altera todas as telas, menos Usuários.'],
+  financeiro: ['Financeiro', 'Usa e altera todas as telas, menos Usuários.'],
+  consulta: ['Consulta', 'Só vê e imprime relatórios. Ideal para o conselho fiscal.']
+};
+VIEWS.usuarios = {
+  lista: null, erro: '',
+  async mount(){
+    if (!window.PFC_SB){ V().innerHTML = '<div class="head"><div><h1>Usuários e acessos</h1></div></div><div class="banner info">O cadastro de usuários funciona na versão do sistema ligada ao Supabase.</div>'; return; }
+    if (window.PFC_PERFIL !== 'admin'){ V().innerHTML = '<div class="head"><div><h1>Usuários e acessos</h1></div></div><div class="banner warn">Só o administrador cadastra usuários.</div>'; return; }
+    this.lista = null; this.render();
+    const {data, error} = await window.PFC_SB.from('pfc_usuarios').select('*').order('nome');
+    this.erro = error ? error.message : ''; this.lista = data || []; this.render();
+  },
+  update(){},
+  render(){
+    if (S.view !== 'usuarios') return;
+    const l = this.lista, eu = (window.PFC_USUARIO || {}).email;
+    V().innerHTML = `<div class="head"><div><h1>Usuários e acessos</h1><p class="muted">Quem pode entrar no sistema e o que cada um pode fazer.</p></div><div class="row"><button class="btn pri" data-act="novo-usuario">Novo usuário</button></div></div>
+      ${this.erro ? `<div class="banner bad">Não foi possível carregar os usuários: ${esc(this.erro)}</div>` : ''}
+      <div class="tbl" style="margin-bottom:16px">${l === null ? '<div class="empty">Carregando…</div>' : l.length ? `<table><thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Situação</th><th></th></tr></thead><tbody>${l.map(u => `<tr style="${u.ativo ? '' : 'opacity:.55'}"><td><b>${esc(u.nome || '—')}</b>${u.email === eu ? ' <span class="pill p-info">você</span>' : ''}</td><td>${esc(u.email)}</td><td>${esc((PERFIS_DESC[u.perfil] || [u.perfil])[0])}</td><td>${u.ativo ? '<span class="pill p-ok">Ativo</span>' : '<span class="pill p-info">Bloqueado</span>'}</td><td class="num" style="white-space:nowrap"><button class="btn sm" data-act="senha-usuario" data-id="${esc(u.email)}">Nova senha</button> <button class="btn sm" data-act="editar-usuario" data-id="${esc(u.email)}">Editar</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nenhum usuário.</div>'}</div>
+      <div class="cols"><div class="card"><h2>Como dar acesso a alguém</h2><ol class="steps">
+        <li>Clique em <b>Novo usuário</b> e preencha nome, e-mail e perfil. O sistema sugere uma senha provisória.</li>
+        <li>Passe para a pessoa o endereço <b>${esc(location.origin + location.pathname)}</b>, o e-mail e a senha provisória.</li>
+        <li>No primeiro acesso, o sistema pede que ela crie a senha pessoal. A provisória deixa de valer.</li></ol>
+        <p class="small muted">Esqueceu a senha? Clique em <b>Nova senha</b> na linha da pessoa e passe a nova senha provisória. Ninguém, nem o administrador, vê a senha pessoal dos outros.</p></div>
+      <div class="card"><h2>Perfis</h2><ul class="list">${Object.values(PERFIS_DESC).map(([n, d]) => `<li><span><b>${n}</b><br><span class="small muted">${d}</span></span></li>`).join('')}</ul>
+        <p class="small muted">Para tirar o acesso de alguém, edite e marque como bloqueado. A pessoa deixa de ver os dados na hora.</p></div></div>`;
+  }
+};
+function formUsuario(email){
+  const u = email ? (VIEWS.usuarios.lista || []).find(x => x.email === email) : {perfil: 'secretaria', ativo: true};
+  const eu = (window.PFC_USUARIO || {}).email;
+  modal({titulo: email ? 'Editar usuário' : 'Novo usuário',
+    corpo: `<div class="form"><label class="c12">Nome<input id="usNome" value="${esc(u.nome || '')}"></label>
+      <label class="c12">E-mail${email ? ' (não muda)' : ''}<input id="usEmail" type="email" value="${esc(u.email || '')}" ${email ? 'disabled' : ''}></label>
+      <label class="c12">Perfil<select id="usPerfil">${Object.entries(PERFIS_DESC).map(([k, [n, d]]) => `<option value="${k}" ${u.perfil === k ? 'selected' : ''}>${n}: ${d}</option>`).join('')}</select></label>
+      <label class="c12 chk"><input type="checkbox" id="usAtivo" ${u.ativo ? 'checked' : ''}> Acesso liberado</label>
+      ${email ? '' : `<label class="c12">Senha provisória<input id="usSenha" value="${senhaProvisoria()}"></label>`}</div>
+      ${email === eu ? '<p class="small muted" style="margin:0">Este é o seu usuário. Para não perder o acesso, você não pode tirar o seu perfil de administrador nem se bloquear.</p>' : ''}`,
+    ok: 'Salvar',
+    onOk: async b => {
+      const novo = {email: (email || $('#usEmail', b).value).trim().toLowerCase(), nome: $('#usNome', b).value.trim(), perfil: $('#usPerfil', b).value, ativo: $('#usAtivo', b).checked};
+      if (!/^\S+@\S+\.\S+$/.test(novo.email)){ toast('Digite um e-mail válido.', true); return false; }
+      if (!novo.nome){ toast('Informe o nome.', true); return false; }
+      if (novo.email === eu && (novo.perfil !== 'admin' || !novo.ativo)){ toast('Você não pode tirar o próprio acesso de administrador.', true); return false; }
+      if (!email && (VIEWS.usuarios.lista || []).some(x => x.email === novo.email)){ toast('Este e-mail já está cadastrado.', true); return false; }
+      const {error} = await window.PFC_SB.from('pfc_usuarios').upsert(novo);
+      if (error){ toast('Não foi possível salvar: ' + error.message, true); return false; }
+      if (email){ toast('Usuário atualizado.'); VIEWS.usuarios.mount(); return; }
+      const senha = $('#usSenha', b).value.trim(), r = await definirSenha(novo.email, senha);
+      VIEWS.usuarios.mount();
+      if (r.erro){ toast('Usuário cadastrado, mas a senha não foi criada: ' + r.erro + ' Use o botão Nova senha.', true); return; }
+      setTimeout(() => mostrarSenha(novo, senha, true), 50);
+    }});
+}
+ACOES['novo-usuario'] = () => formUsuario(null);
+ACOES['editar-usuario'] = el => formUsuario(el.dataset.id);
+
+function senhaProvisoria(){ const a = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'; const r = new Uint32Array(10); crypto.getRandomValues(r); return [...r].map(n => a[n % a.length]).join(''); }
+async function definirSenha(email, senha){
+  if (!senha || senha.length < 8) return {erro: 'A senha precisa ter pelo menos 8 caracteres.'};
+  try {
+    const {data, error} = await window.PFC_SB.functions.invoke('pfc-usuarios', {body: {email, senha}});
+    if (error){ let m = error.message || ''; try { const j = await error.context.json(); m = j.erro || m; } catch(e){} return {erro: m}; }
+    return data || {};
+  } catch(e){ return {erro: e.message || String(e)}; }
+}
+function mostrarSenha(u, senha, novo){
+  const txt = `Sistema PFC\nEndereço: ${location.origin + location.pathname}\nE-mail: ${u.email}\nSenha provisória: ${senha}\nNo primeiro acesso, o sistema vai pedir para você criar a sua senha pessoal.`;
+  modal({titulo: novo ? 'Acesso criado' : 'Senha provisória criada', ok: 'Copiar mensagem', semCancelar: true,
+    corpo: `<p style="margin:0">Passe estes dados para <b>${esc(u.nome || u.email)}</b>. A senha provisória não aparece de novo.</p><pre class="codes" style="white-space:pre-wrap;margin:0">${esc(txt)}</pre>`,
+    onOk: async () => { try { await navigator.clipboard.writeText(txt); toast('Mensagem copiada. Cole no WhatsApp ou no e-mail.'); } catch(e){ toast('Selecione o texto e copie com Ctrl+C.', true); return false; } }});
+}
+ACOES['senha-usuario'] = el => { const u = (VIEWS.usuarios.lista || []).find(x => x.email === el.dataset.id); if (!u) return;
+  modal({titulo: 'Nova senha provisória', ok: 'Criar senha',
+    corpo: `<p style="margin:0">Para <b>${esc(u.nome || u.email)}</b> (${esc(u.email)}). Se a pessoa ainda não tinha login, ele é criado agora. A senha antiga deixa de valer.</p><div class="form"><label class="c12">Senha provisória<input id="spS" value="${senhaProvisoria()}"></label></div>`,
+    onOk: async b => { const senha = $('#spS', b).value.trim(), r = await definirSenha(u.email, senha); if (r.erro){ toast(r.erro, true); return false; } setTimeout(() => mostrarSenha(u, senha, r.acao === 'criado'), 50); }}); };
 
 /* ===================== ações (cliques) ===================== */
 document.addEventListener('click', ev => {
