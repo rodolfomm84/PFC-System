@@ -2124,8 +2124,8 @@ ACOES['novo-membro'] = () => formMembro(null);
 ACOES['editar-membro'] = el => formMembro(el.dataset.id);
 
 /* ---------- RELATÓRIOS (DRE, fluxo, inadimplentes, eventos, diretoria) ---------- */
-const RELS = [['dre', 'DRE gerencial'], ['fluxo', 'Fluxo de caixa realizado'], ['inadimplentes', 'Relação de inadimplentes'], ['evento', 'Prestação de contas de evento'], ['diretoria', 'Composição da diretoria e conselhos']];
-const R = {tipo: 'dre', de: compAtual(), ate: compAtual(), layout: 'consolidado', evento: '', obs: '', sign: null, zeradas: false};
+const RELS = [['dre', 'DRE gerencial'], ['fluxo', 'Fluxo de caixa realizado'], ['inadimplentes', 'Relação de inadimplentes'], ['inadmes', 'Inadimplência por mês de vencimento'], ['evento', 'Prestação de contas de evento'], ['diretoria', 'Composição da diretoria e conselhos']];
+const R = {tipo: 'dre', de: compAtual(), ate: compAtual(), layout: 'consolidado', evento: '', obs: '', sign: null, zeradas: false, aVencer: false, detalhe: false};
 ACOES['ir-relatorio'] = el => { R.tipo = el.dataset.id; if (location.hash !== '#relatorios') location.hash = '#relatorios'; else VIEWS.relatorios.mount(); };
 function intervalo(){ const de = R.de <= R.ate ? R.de : R.ate, ate = R.de <= R.ate ? R.ate : R.de; return {de, ate, dIni: de + '-01', dFim: ultimoDia(ate), meses: (() => { const out = []; for (let c = de; c <= ate && out.length < 24; c = compMais(c, 1)) out.push(c); return out; })()}; }
 const txtPeriodo = () => { const {de, ate} = intervalo(); return de === ate ? fmtComp(de) : `${fmtComp(de)} a ${fmtComp(ate)}`; };
@@ -2143,6 +2143,8 @@ VIEWS.relatorios = {
           <div class="row" style="gap:6px"><button class="btn sm" data-act="rel-per" data-id="mes">Este mês</button><button class="btn sm" data-act="rel-per" data-id="tri">Trimestre</button><button class="btn sm" data-act="rel-per" data-id="ano">Ano até hoje</button><button class="btn sm" data-act="rel-per" data-id="anoant">Ano passado</button></div></div>
         <label id="rLayL">Formato<select id="rLay"><option value="consolidado">Consolidado (valor e % da receita)</option><option value="mensal" ${R.layout === 'mensal' ? 'selected' : ''}>Mês a mês (até 12 colunas)</option></select></label>
         <label class="chk" id="rZerL"><input type="checkbox" id="rZer" ${R.zeradas ? 'checked' : ''}> Mostrar contas sem movimento</label>
+        <label class="chk" id="rAvL"><input type="checkbox" id="rAv" ${R.aVencer ? 'checked' : ''}> Incluir mensalidades ainda não vencidas</label>
+        <label class="chk" id="rDetL"><input type="checkbox" id="rDet" ${R.detalhe ? 'checked' : ''}> Listar os sócios de cada mês</label>
         <label id="rEvL">Evento<select id="rEv">${[...S.eventos.values()].sort((a, b) => (b.data || '').localeCompare(a.data || '')).map(e => `<option value="${e.id}" ${e.id === R.evento ? 'selected' : ''}>${esc(e.nome)} · ${fmtData(e.data)}</option>`).join('') || '<option value="">Nenhum evento</option>'}</select></label>
         <label>Observações (saem no relatório)<textarea id="rObs" rows="3">${esc(R.obs)}</textarea></label>
         <fieldset style="margin:0;padding:10px 12px"><legend style="font-size:13px">Assinaturas</legend>${ativos.length ? ativos.map(m => `<label class="chk small"><input type="checkbox" data-sign="${m.id}" ${assinou(m.id) ? 'checked' : ''}> ${esc(m.nome)} · ${esc(m.cargo)}</label>`).join('') : '<p class="small muted" style="margin:0">Cadastre a diretoria e os conselhos em <a href="#diretoria">Diretoria e conselhos</a> para os nomes saírem aqui. Sem cadastro, o relatório sai com linhas em branco.</p>'}</fieldset>
@@ -2154,6 +2156,8 @@ VIEWS.relatorios = {
     $('#rAte').onchange = e => { if (e.target.value){ R.ate = e.target.value; re(); } };
     $('#rLay').oninput = e => { R.layout = e.target.value; re(); };
     $('#rZer').onchange = e => { R.zeradas = e.target.checked; re(); };
+    $('#rAv').onchange = e => { R.aVencer = e.target.checked; re(); };
+    $('#rDet').onchange = e => { R.detalhe = e.target.checked; re(); };
     $('#rEv').oninput = e => { R.evento = e.target.value; re(); };
     $('#rObs').oninput = e => { R.obs = e.target.value; const o = $('#folhaObs'); if (o){ o.textContent = R.obs; o.parentElement.hidden = !R.obs.trim(); } };
     $$('[data-sign]').forEach(cb => cb.onchange = () => { if (!R.sign) R.sign = new Set(); cb.checked ? R.sign.add(cb.dataset.sign) : R.sign.delete(cb.dataset.sign); re(); });
@@ -2162,9 +2166,9 @@ VIEWS.relatorios = {
   update(){
     const f = $('#folha'); if (!f) return;
     const t = R.tipo, usaPer = ['dre', 'fluxo'].includes(t);
-    $('#rPer').hidden = !usaPer; $('#rLayL').hidden = t !== 'dre'; $('#rZerL').hidden = t !== 'dre'; $('#rEvL').hidden = t !== 'evento';
+    $('#rPer').hidden = !usaPer; $('#rLayL').hidden = t !== 'dre'; $('#rZerL').hidden = t !== 'dre'; $('#rAvL').hidden = $('#rDetL').hidden = t !== 'inadmes'; $('#rEvL').hidden = t !== 'evento';
     if (t === 'evento' && !R.evento) R.evento = $('#rEv').value;
-    const corpo = {dre: relDre, fluxo: relFluxo, inadimplentes: relInad, evento: relEvento, diretoria: relDiretoria}[t]();
+    const corpo = {dre: relDre, fluxo: relFluxo, inadimplentes: relInad, inadmes: relInadMes, evento: relEvento, diretoria: relDiretoria}[t]();
     f.className = 'folha' + (corpo.paisagem ? ' paisagem' : '');
     let ps = $('#pageStyle'); if (!ps){ ps = document.createElement('style'); ps.id = 'pageStyle'; document.head.append(ps); }
     ps.textContent = `@page{size:A4 ${corpo.paisagem ? 'landscape' : 'portrait'};margin:12mm}`;
@@ -2230,6 +2234,38 @@ function relInad(){
   const html = l.length ? `<table class="f-tab"><thead><tr><th>Matrícula</th><th>Sócio</th><th>Telefone</th><th class="num">Mensalidades</th><th class="num">Valor</th></tr></thead><tbody>${l.map(x => `<tr><td>${esc(x.codigo)}</td><td>${esc(x.nome)}</td><td>${esc(x.s.celular || x.s.telefone || '')}</td><td class="num">${x.meses}</td><td class="num">${money(x.devido)}</td></tr>`).join('')}
     <tr class="f-res"><td colspan="3">Total · ${l.length} sócios</td><td class="num">${l.reduce((t, x) => t + x.meses, 0)}</td><td class="num">${money(l.reduce((t, x) => t + x.devido, 0))}</td></tr></tbody></table>` : '<p>Nenhum sócio inadimplente nesta data.</p>';
   return {titulo: 'Relação de sócios inadimplentes', sub: `Posição em ${fmtData(hoje())} · mensalidades vencidas há mais de ${+S.config.toleranciaDias || 0} dias`, html};
+}
+function relInadMes(){
+  const h = hoje(), tol = +S.config.toleranciaDias || 0, vencida = m => addDias(m.vencimento, tol) < h;
+  const lista = S.abertas.filter(m => m.vencimento && (R.aVencer || vencida(m)));
+  const por = new Map();
+  for (const m of lista){ const c = m.vencimento.slice(0, 7); let g = por.get(c); if (!g){ g = {c, n: 0, valor: 0, socios: new Set(), itens: []}; por.set(c, g); } g.n++; g.valor += +m.valor || 0; g.socios.add(m.socioId); g.itens.push(m); }
+  const meses = [...por.values()].sort((a, b) => a.c.localeCompare(b.c));
+  const sub = `Posição em ${fmtData(h)} · ${R.aVencer ? 'todas as mensalidades em aberto, vencidas ou não' : `mensalidades vencidas há mais de ${tol} dias`}, agrupadas pelo mês de vencimento`;
+  if (!meses.length) return {titulo: 'Inadimplência por mês de vencimento', sub, html: '<p>Nenhuma mensalidade em aberto nesta data.</p>'};
+  const total = meses.reduce((t, g) => t + g.valor, 0), nSoc = new Set(lista.map(m => m.socioId)).size;
+  const rot = c => `${MESES[+c.slice(5) - 1].slice(0, 3)}/${c.slice(2, 4)}`;
+  // gráfico de barras mês a mês
+  const n = meses.length, max = Math.max(...meses.map(g => g.valor), 1);
+  const passo = (() => { const bruto = max / 4, p = Math.pow(10, Math.floor(Math.log10(bruto))); return [1, 2, 2.5, 5, 10].map(k => k * p).find(k => k >= bruto); })();
+  const topo = passo * 4, W = 640, H = 230, L = 62, Rm = 8, T = 18, B = 28, w = (W - L - Rm) / n, bw = Math.min(34, w * 0.62);
+  const y = v => T + (H - T - B) * (1 - v / topo);
+  const curto = v => v >= 1000 ? (v / 1000).toLocaleString('pt-BR', {maximumFractionDigits: 1}) + ' mil' : v.toLocaleString('pt-BR');
+  let g = '';
+  for (let i = 0; i <= 4; i++){ const v = passo * i; g += `<line x1="${L}" x2="${W - Rm}" y1="${y(v)}" y2="${y(v)}" stroke="${i ? '#E8E3E2' : '#BDB5B4'}"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" class="ax">R$ ${curto(v)}</text>`; }
+  meses.forEach((m, i) => { const cx = L + w * i + w / 2, x = cx - bw / 2, hh = Math.max(0, y(0) - y(m.valor)), r = Math.min(4, hh), futuro = m.c >= compAtual();
+    if (hh) g += `<path d="M${x},${y(0)} v${-(hh - r)} q0,${-r} ${r},${-r} h${bw - 2 * r} q${r},0 ${r},${r} v${hh - r} z" fill="${futuro ? '#E79AA7' : COR_DESP}"><title>${fmtComp(m.c)}: ${money(m.valor)} · ${m.n} mensalidade${m.n > 1 ? 's' : ''}</title></path>`;
+    if (n <= 14) g += `<text x="${cx}" y="${y(m.valor) - 5}" text-anchor="middle" class="ax" style="font-size:${n > 10 ? 9 : 10}px">${curto(m.valor)}</text>`;
+    if (n <= 18 || i % 2 === 0) g += `<text x="${cx}" y="${H - 8}" text-anchor="middle" class="ax">${rot(m.c)}</text>`; });
+  const grafico = `<svg viewBox="0 0 ${W} ${H}" class="graf" role="img" aria-label="Valor pendente por mês de vencimento" style="margin:4px 0 12px">${g}</svg>`;
+  let acum = 0;
+  const linhas = meses.map(m => { acum += m.valor; return `<tr><td>${fmtComp(m.c)}${m.c >= compAtual() ? ' <span class="small">(a vencer)</span>' : ''}</td><td class="num">${m.n}</td><td class="num">${m.socios.size}</td><td class="num">${money(m.valor)}</td><td class="num">${(m.valor / total * 100).toLocaleString('pt-BR', {maximumFractionDigits: 1})}%</td><td class="num">${money(acum)}</td></tr>`; }).join('');
+  const tabela = `<table class="f-tab"><thead><tr><th>Mês de vencimento</th><th class="num">Mensalidades</th><th class="num">Sócios</th><th class="num">Valor pendente</th><th class="num">%</th><th class="num">Acumulado</th></tr></thead><tbody>${linhas}
+    <tr class="f-res"><td>Total</td><td class="num">${lista.length}</td><td class="num">${nSoc}</td><td class="num">${money(total)}</td><td class="num">100%</td><td></td></tr></tbody></table>`;
+  const detalhe = R.detalhe ? meses.map(m => `<h3 class="f-h3">${fmtComp(m.c)} · ${money(m.valor)}</h3><table class="f-tab"><tbody>${m.itens.slice().sort((a, b) => cmpCod(a.matricula, b.matricula)).map(x => `<tr><td style="width:14%">${esc(x.matricula || '')}</td><td>${esc(x.nome || '')}</td><td style="width:16%">${fmtData(x.vencimento)}</td><td class="num" style="width:16%">${money(x.valor)}</td></tr>`).join('')}</tbody></table>`).join('') : '';
+  const html = `<table class="f-tab f-disp"><tbody><tr><td>Total pendente</td><td class="num"><b>${money(total)}</b></td></tr><tr><td>Mensalidades em aberto</td><td class="num">${lista.length}</td></tr><tr><td>Sócios devedores</td><td class="num">${nSoc}</td></tr></tbody></table>
+    ${grafico}${tabela}${detalhe}`;
+  return {titulo: 'Inadimplência por mês de vencimento', sub, html};
 }
 function relEvento(){
   const e = S.eventos.get(R.evento); if (!e) return {titulo: 'Prestação de contas de evento', sub: 'Escolha um evento', html: '<p>Nenhum evento selecionado.</p>'};
